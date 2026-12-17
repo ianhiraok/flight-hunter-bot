@@ -1,0 +1,46 @@
+name: Flight Hunter Bot
+
+on:
+  schedule:
+    # Roda 2x ao dia: às 08:00 e 20:00 no horário de Brasília (11:00 e 23:00 UTC)
+    - cron: '0 11,23 * * *'
+  workflow_dispatch: # Permite disparar manualmente clicando num botão no GitHub
+
+jobs:
+  buscar-voos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300 # Trava de segurança de 5h (abaixo do limite de 6h)
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Restaurar histórico SQLite (Cache)
+        uses: actions/cache/restore@v4
+        with:
+          path: historico_voos.db
+          key: flight-db-${{ github.run_id }}
+          restore-keys: |
+            flight-db-
+
+      - name: Executar varredura de voos
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python bot.py
+
+      - name: Salvar histórico SQLite atualizado
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: historico_voos.db
+          key: flight-db-${{ github.run_id }}
