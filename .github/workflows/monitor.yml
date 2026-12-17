@@ -3,13 +3,11 @@ name: Flight Hunter Bot
 on:
   schedule:
     # 2x ao dia, ~08:17 e ~20:17 de Brasília (11:17 e 23:17 UTC).
-    # Minuto quebrado: horários cheios (:00) são os mais congestionados no
-    # GitHub e costumam atrasar ou até ser pulados.
+    # Minuto quebrado: horários cheios (:00) são os mais congestionados no GitHub.
     - cron: "17 11,23 * * *"
   workflow_dispatch: # Permite disparar manualmente clicando num botão no GitHub
 
-# Nunca roda duas varreduras ao mesmo tempo (ex.: disparo manual durante a
-# agendada). Duas juntas dobram as consultas ao Google e brigam pelo cache.
+# Nunca roda duas varreduras ao mesmo tempo (elas brigariam pelo cache do histórico).
 concurrency:
   group: flight-hunter
   cancel-in-progress: false
@@ -20,7 +18,7 @@ permissions:
 jobs:
   buscar-voos:
     runs-on: ubuntu-latest
-    timeout-minutes: 300 # Trava de segurança de 5h (abaixo do limite de 6h)
+    timeout-minutes: 40 # A varredura leva uns 10 min; o script para sozinho em 25.
 
     steps:
       - name: Baixar código do repositório
@@ -47,10 +45,9 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
           PYTHONUNBUFFERED: "1"
-          # O script para sozinho em 270 min, 30 min antes do timeout do job,
-          # para o passo abaixo salvar o histórico.
-          MAX_RUNTIME_MIN: "270"
+          MAX_RUNTIME_MIN: "25"
         run: python bot.py
 
       - name: Salvar histórico SQLite atualizado
@@ -59,11 +56,3 @@ jobs:
         with:
           path: historico_voos.db
           key: flight-db-${{ github.run_id }}
-
-      - name: Enviar páginas de diagnóstico (se houver)
-        if: always() && hashFiles('debug/**') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: paginas-debug
-          path: debug/
-          retention-days: 3

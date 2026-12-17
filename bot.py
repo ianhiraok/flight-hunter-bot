@@ -6,27 +6,27 @@ import sqlite3
 import sys
 import time
 from datetime import date, datetime, timedelta
+from urllib.parse import quote
 
-import primp
 import requests
 from dotenv import load_dotenv
-from fast_flights import FlightQuery, Passengers, create_query
-from selectolax.lexbor import LexborHTMLParser
 
 load_dotenv()
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+TRAVELPAYOUTS_TOKEN = os.getenv("TRAVELPAYOUTS_TOKEN")
 DB_PATH = os.getenv("DB_PATH", "historico_voos.db")
 
-# Tempo máximo de varredura. Fica abaixo do timeout do job para o script
-# terminar sozinho e o passo que salva o cache do SQLite sempre rodar.
-MAX_RUNTIME_MIN = float(os.getenv("MAX_RUNTIME_MIN", "270"))
+API_URL = "https://api.travelpayouts.com/aviasales/v3/prices_for_dates"
 
-# Falhas seguidas antes de concluir que o Google bloqueou o IP do runner.
-MAX_FALHAS_SEGUIDAS = int(os.getenv("MAX_FALHAS_SEGUIDAS", "12"))
+# Tempo máximo da varredura (o job do Actions tem timeout maior que isto).
+MAX_RUNTIME_MIN = float(os.getenv("MAX_RUNTIME_MIN", "25"))
 
-# Queda mínima (R$) em relação ao último alerta para avisar de novo.
+# Falhas seguidas da API antes de desistir da execução.
+MAX_FALHAS_SEGUIDAS = int(os.getenv("MAX_FALHAS_SEGUIDAS", "8"))
+
+# Queda mínima (R$) em relação ao último alerta da mesma viagem para avisar de novo.
 QUEDA_MINIMA_REALERTA = 30
 
 
@@ -105,168 +105,139 @@ def enviar_telegram(mensagem: str) -> bool:
 
 # ---------------------------------------------------------------- datas ---
 
-def gerar_combinacoes_datas(meses: int, antecedencia_min: int, passo: int, duracoes: list):
-    """Datas de ida numa grade fixa (múltiplos de `passo` dias no calendário).
-
-    Com uma grade fixa, a mesma viagem tem o mesmo rota_id de um dia para o
-    outro, e o histórico evita reenviar o mesmo alerta. Se as datas
-    começassem sempre em "hoje + N", elas mudariam todo dia e nada se repetiria.
-    """
+def janela_de_busca(config: dict):
+    """Primeiro e último dia de ida aceitos, e os meses (AAAA-MM) que cobrem esse intervalo."""
     hoje = date.today()
-    inicio = hoje + timedelta(days=antecedencia_min)
-    limite = hoje + timedelta(days=meses * 30)
+    inicio = hoje + timedelta(days=config.get("dias_antecedencia_minima", 15))
+    limite = hoje + timedelta(days=config.get("janela_meses", 4) * 30)
 
-    resto = inicio.toordinal() % passo
-    ida = inicio + timedelta(days=(passo - resto) % passo)
+    meses = []
+    ano, mes = inicio.year, inicio.month
+    while (ano, mes) <= (limite.year, limite.month):
+        meses.append(f"{ano:04d}-{mes:02d}")
+        ano, mes = (ano + 1, 1) if mes == 12 else (ano, mes + 1)
+    return inicio, limite, meses
 
-    combinacoes = []
-    while ida <= limite:
-        for duracao in duracoes:
-            volta = ida + timedelta(days=duracao)
-            combinacoes.append((ida.isoformat(), volta.isoformat(), duracao))
-        ida += timedelta(days=passo)
-    return combinacoes
+
+def mes_seguinte(aaaa_mm: str) -> str:
+    ano, mes = map(int, aaaa_mm.split("-"))
+    ano, mes = (ano + 1, 1) if mes == 12 else (ano, mes + 1)
+    return f"{ano:04d}-{mes:02d}"
+
+
+def faixa_de_duracao(config: dict):
+    """Duração mínima e máxima da viagem, em dias.
+
+    Aceita "duracao_min_dias"/"duracao_max_dias" ou, para manter o config
+    antigo funcionando, usa o menor e o maior valor de "duracoes_dias".
+    """
+    duracoes = config.get("duracoes_dias", [7, 10])
+    minimo = config.get("duracao_min_dias", min(duracoes))
+    maximo = config.get("duracao_max_dias", max(duracoes))
+    return minimo, maximo
 
 
 # ---------------------------------------------------------------- busca ---
 
-def montar_query(rota: dict, data_ida: str, data_volta: str):
-    max_paradas = rota.get("max_paradas", 1)
-    return create_query(
-        flights=[
-            FlightQuery(date=data_ida, from_airport=rota["origem"],
-                        to_airport=rota["destino"], max_stops=max_paradas),
-            FlightQuery(date=data_volta, from_airport=rota["destino"],
-                        to_airport=rota["origem"], max_stops=max_paradas),
-        ],
-        trip="round-trip",
-        seat="economy",
-        passengers=Passengers(adults=1),
-        currency="BRL",
-    )
+class ErroAPI(Exception):
+    pass
 
 
-class PaginaInesperada(Exception):
-    """O Google respondeu, mas não com a página de resultados."""
-
-
-GOOGLE_FLIGHTS_URL = "https://www.google.com/travel/flights"
-DEBUG_DIR = "debug"
-MAX_PAGINAS_DEBUG = 3
-_paginas_salvas = 0
-_cliente = None
-
-
-def cliente_http() -> primp.Client:
-    """Uma única sessão para a varredura toda (reaproveita conexão e cookies)."""
-    global _cliente
-    if _cliente is None:
-        _cliente = primp.Client(
-            impersonate="chrome_145",
-            impersonate_os="macos",
-            referer=True,
-            cookie_store=True,
-            timeout=30,
-        )
-        # Cookie de consentimento: evita a tela "Antes de continuar no Google"
-        # que aparece no lugar dos resultados para alguns IPs.
-        _cliente.set_cookies("https://www.google.com", {
-            "SOCS": "CAESHAgBEhJnd3NfMjAyNDA1MTUtMF9SQzIaAmVuIAEaBgiA_LyuBg",
-            "CONSENT": "YES+",
-        })
-    return _cliente
-
-
-def salvar_pagina_debug(html_txt: str, motivo: str):
-    """Guarda as primeiras páginas inesperadas para conferir depois (artifact do Actions)."""
-    global _paginas_salvas
-    if _paginas_salvas >= MAX_PAGINAS_DEBUG:
-        return
-    _paginas_salvas += 1
-    os.makedirs(DEBUG_DIR, exist_ok=True)
-    caminho = os.path.join(DEBUG_DIR, f"pagina_{_paginas_salvas}_{motivo}.html")
-    with open(caminho, "w", encoding="utf-8") as f:
-        f.write(html_txt)
-
-
-def classificar_pagina(url_final: str, html_txt: str) -> str:
-    texto = html_txt[:20000].lower()
-    if "consent.google" in url_final or "consent.google" in texto or "before you continue" in texto:
-        return "consentimento"
-    if "/sorry/" in url_final or "unusual traffic" in texto or "captcha" in texto:
-        return "bloqueio"
-    return "desconhecida"
-
-
-def _pegar(obj, *indices):
-    """obj[i][j]... sem estourar IndexError/TypeError quando o formato muda."""
-    for i in indices:
+def chamar_api(params: dict) -> list:
+    """Uma chamada ao prices_for_dates, com nova tentativa em caso de limite (429)."""
+    headers = {"X-Access-Token": TRAVELPAYOUTS_TOKEN, "Accept-Encoding": "gzip"}
+    for tentativa in range(3):
         try:
-            obj = obj[i]
-        except (IndexError, KeyError, TypeError):
-            return None
-    return obj
+            resp = requests.get(API_URL, params=params, headers=headers, timeout=30)
+        except requests.RequestException as e:
+            raise ErroAPI(f"falha de rede: {type(e).__name__}") from e
 
-
-def extrair_voos(html_txt: str, url_final: str) -> list:
-    """Lê os voos dos dados embutidos na página do Google Voos.
-
-    Mesma fonte que o parser do fast-flights usa (script ds:1), mas tolerante:
-    voos sem preço ou campos faltando são ignorados em vez de derrubar a busca.
-    Também lê os dois blocos de resultados (melhores voos e demais voos).
-    """
-    script = LexborHTMLParser(html_txt).css_first(r"script.ds\:1")
-    js = script.text() if script is not None else ""
-    if "data:" not in js:
-        motivo = classificar_pagina(url_final, html_txt)
-        salvar_pagina_debug(html_txt, motivo)
-        raise PaginaInesperada(f"página sem resultados ({motivo})")
-
-    dados = js.split("data:", 1)[1].rsplit(",", 1)[0]
-    if dados.rstrip().endswith("errorHasStatus: true"):
-        return []  # o Google não achou voos para essa busca
-    payload = json.loads(dados)
-
-    voos = []
-    for bloco in (2, 3):
-        itens = _pegar(payload, bloco, 0)
-        if not isinstance(itens, list):
+        if resp.status_code == 429:
+            espera = 20 * (tentativa + 1)
+            log(f"  [LIMITE] A API pediu para esperar; pausando {espera}s...")
+            time.sleep(espera)
             continue
-        for item in itens:
-            preco = _pegar(item, 1, 0, 1)
-            trechos = _pegar(item, 0, 2)
-            cias = _pegar(item, 0, 1)
-            if not isinstance(preco, (int, float)) or preco <= 0 or not isinstance(trechos, list):
-                continue
-            voos.append({
-                "preco": float(preco),
-                "paradas": max(len(trechos) - 1, 0),
-                "cia": ", ".join(c for c in (cias or []) if isinstance(c, str)) or "?",
-            })
-    return voos
+        if resp.status_code in (401, 403):
+            raise ErroAPI(f"HTTP {resp.status_code}: token inválido ou sem acesso à API de dados")
+        if resp.status_code != 200:
+            raise ErroAPI(f"HTTP {resp.status_code}: {resp.text[:150]}")
+
+        corpo = resp.json()
+        if not corpo.get("success", False):
+            raise ErroAPI(f"resposta sem sucesso: {str(corpo.get('error') or corpo)[:150]}")
+        return corpo.get("data") or []
+    raise ErroAPI("limite de requisições excedido repetidamente")
 
 
-def consultar_voo(rota: dict, data_ida: str, data_volta: str):
-    """Retorna o voo mais barato (dict) ou None se não houver voo.
+def link_aviasales(item: dict) -> str:
+    link = item.get("link") or ""
+    if not link:
+        return "https://www.aviasales.com"
+    if link.startswith("/"):
+        return "https://www.aviasales.com" + link
+    return "https://www.aviasales.com/search/" + link
 
-    Erros de rede ou de leitura da página sobem como exceção.
+
+def link_google_voos(origem: str, destino: str, ida: str, volta: str) -> str:
+    texto = f"Flights to {destino} from {origem} on {ida} through {volta}"
+    return "https://www.google.com/travel/flights?q=" + quote(texto)
+
+
+def buscar_rota(rota: dict, meses: list, inicio: date, limite: date,
+                dur_min: int, dur_max: int, mercado: str, pausa: float):
+    """Todas as viagens de ida e volta da rota dentro da janela, filtradas.
+
+    Para cada mês de ida faz duas chamadas: volta no mesmo mês e volta no mês
+    seguinte (viagens que atravessam a virada do mês).
     """
-    query = montar_query(rota, data_ida, data_volta)
-    params = {"tfs": query.to_str(), "hl": "en", "curr": "BRL"}
-    resp = cliente_http().get(GOOGLE_FLIGHTS_URL, params=params)
-    if resp.status_code != 200:
-        motivo = "bloqueio" if resp.status_code in (403, 429) else f"http{resp.status_code}"
-        salvar_pagina_debug(resp.text, motivo)
-        raise PaginaInesperada(f"HTTP {resp.status_code} ({motivo})")
-
     max_paradas = rota.get("max_paradas", 1)
-    candidatos = [v for v in extrair_voos(resp.text, str(resp.url))
-                  if v["paradas"] <= max_paradas]
-    if not candidatos:
-        return None
+    viagens = {}
 
-    melhor = min(candidatos, key=lambda v: v["preco"])
-    return {**melhor, "link": query.url()}
+    for mes_ida in meses:
+        for mes_volta in (mes_ida, mes_seguinte(mes_ida)):
+            params = {
+                "origin": rota["origem"],
+                "destination": rota["destino"],
+                "departure_at": mes_ida,
+                "return_at": mes_volta,
+                "one_way": "false",
+                "direct": "true" if max_paradas == 0 else "false",
+                "currency": "brl",
+                "sorting": "price",
+                "limit": 1000,
+            }
+            if mercado:
+                params["market"] = mercado
+
+            for item in chamar_api(params):
+                try:
+                    ida = date.fromisoformat(str(item["departure_at"])[:10])
+                    volta = date.fromisoformat(str(item["return_at"])[:10])
+                    preco = float(item["price"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+
+                paradas = max(item.get("transfers") or 0, item.get("return_transfers") or 0)
+                duracao = (volta - ida).days
+                if not (inicio <= ida <= limite) or not (dur_min <= duracao <= dur_max):
+                    continue
+                if paradas > max_paradas or preco <= 0:
+                    continue
+
+                chave = (ida.isoformat(), volta.isoformat())
+                if chave not in viagens or preco < viagens[chave]["preco"]:
+                    viagens[chave] = {
+                        "ida": chave[0],
+                        "volta": chave[1],
+                        "duracao": duracao,
+                        "preco": preco,
+                        "cia": item.get("airline") or "?",
+                        "paradas": paradas,
+                        "link": link_aviasales(item),
+                    }
+            time.sleep(pausa)
+
+    return sorted(viagens.values(), key=lambda v: v["preco"])
 
 
 def montar_mensagem(rota: dict, achados: list) -> str:
@@ -277,106 +248,93 @@ def montar_mensagem(rota: dict, achados: list) -> str:
         f"🎯 <b>Teto:</b> R$ {rota['preco_maximo_brl']:,.2f}\n",
     ]
     for item in achados:
+        google = link_google_voos(rota["origem"], rota["destino"], item["ida"], item["volta"])
         linhas.append(
             f"🗓️ <b>{item['ida']} a {item['volta']}</b> ({item['duracao']} dias)\n"
             f"💰 <b>R$ {item['preco']:,.2f}</b> | 🏢 {e(item['cia'])} ({item['paradas']} par.)\n"
-            f"🔗 <a href=\"{e(item['link'])}\">Ver no Google Voos</a>\n"
+            f"🔗 <a href=\"{e(item['link'])}\">Aviasales</a> · "
+            f"<a href=\"{e(google)}\">Google Voos</a>\n"
         )
+    linhas.append("<i>Preços vistos nas últimas 48h; confira antes de comprar.</i>")
     return "\n".join(linhas)
 
 
 # ----------------------------------------------------------------- main ---
 
 def main() -> int:
-    inicio = time.monotonic()
-    prazo = inicio + MAX_RUNTIME_MIN * 60
+    if not TRAVELPAYOUTS_TOKEN:
+        log("ERRO: TRAVELPAYOUTS_TOKEN não configurado (secret no GitHub ou arquivo .env).")
+        return 1
+
+    inicio_exec = time.monotonic()
+    prazo = inicio_exec + MAX_RUNTIME_MIN * 60
 
     with open("config.json", "r", encoding="utf-8") as f:
         config = json.load(f)
 
-    combinacoes = gerar_combinacoes_datas(
-        meses=config.get("janela_meses", 4),
-        antecedencia_min=config.get("dias_antecedencia_minima", 15),
-        passo=config.get("passo_dias_busca", 8),
-        duracoes=config.get("duracoes_dias", [7, 10]),
-    )
-    delay_min = config.get("delay_min_s", 5.0)
-    delay_max = config.get("delay_max_s", 9.0)
+    inicio, limite, meses = janela_de_busca(config)
+    dur_min, dur_max = faixa_de_duracao(config)
+    mercado = config.get("mercado", "br")
+    pausa = float(config.get("pausa_entre_chamadas_s", 1.0))
 
-    # Embaralha para que, se o tempo acabar, as rotas que ficaram de fora
-    # variem a cada execução.
     rotas = list(config["rotas"])
     random.shuffle(rotas)
 
     conn = abrir_db()
-    log(f"Iniciando varredura: {len(rotas)} destinos x {len(combinacoes)} janelas "
-        f"= {len(rotas) * len(combinacoes)} consultas (limite {MAX_RUNTIME_MIN:.0f} min).")
+    log(f"Iniciando varredura: {len(rotas)} rotas x {len(meses)} meses "
+        f"(ida entre {inicio} e {limite}, viagens de {dur_min} a {dur_max} dias).")
 
-    falhas_seguidas = 0
-    total_alertas = consultas = achados_total = 0
-    bloqueado = sem_tempo = False
+    falhas_seguidas = total_alertas = achados_total = 0
+    abortado = None
 
     for idx, rota in enumerate(rotas, 1):
-        if bloqueado or sem_tempo:
+        if time.monotonic() > prazo:
+            log("[TEMPO] Limite de execução atingido; encerrando com o que já foi visto.")
             break
         log(f"[{idx}/{len(rotas)}] {rota['nome']} ({rota['origem']}->{rota['destino']}) "
             f"| Teto: R$ {rota['preco_maximo_brl']}")
-        achados_rota = []
 
-        for data_ida, data_volta, duracao in combinacoes:
-            if time.monotonic() > prazo:
-                sem_tempo = True
-                log("  [TEMPO] Limite de execução atingido; encerrando com o que já foi visto.")
+        try:
+            viagens = buscar_rota(rota, meses, inicio, limite, dur_min, dur_max, mercado, pausa)
+            falhas_seguidas = 0
+        except ErroAPI as e:
+            falhas_seguidas += 1
+            log(f"  [AVISO] {e}")
+            if "token" in str(e) or falhas_seguidas >= MAX_FALHAS_SEGUIDAS:
+                abortado = str(e)
                 break
+            time.sleep(10 * falhas_seguidas)
+            continue
 
-            consultas += 1
-            try:
-                voo = consultar_voo(rota, data_ida, data_volta)
-                falhas_seguidas = 0
-            except Exception as e:
-                falhas_seguidas += 1
-                log(f"  [AVISO] Falha em {data_ida}->{data_volta}: {type(e).__name__}: {str(e)[:150]}")
-                if falhas_seguidas >= MAX_FALHAS_SEGUIDAS:
-                    bloqueado = True
-                    log(f"  [ABORTANDO] {falhas_seguidas} falhas seguidas: provável bloqueio do Google.")
-                    break
-                if falhas_seguidas % 3 == 0:
-                    espera = min(60 * 2 ** (falhas_seguidas // 3 - 1), 300)
-                    log(f"  [BACKOFF] Pausando {espera}s...")
-                    time.sleep(espera)
-                continue
-            finally:
-                time.sleep(random.uniform(delay_min, delay_max))
+        baratas = [v for v in viagens if v["preco"] <= rota["preco_maximo_brl"]]
+        menor = f"R$ {viagens[0]['preco']:,.2f}" if viagens else "sem dados"
+        log(f"  {len(viagens)} viagens na janela | mais barata: {menor} | abaixo do teto: {len(baratas)}")
+        achados_total += len(baratas)
 
-            if voo and voo["preco"] <= rota["preco_maximo_brl"]:
-                achados_total += 1
-                log(f"  [ACHADO!] {data_ida} a {data_volta} ({duracao}d): "
-                    f"R$ {voo['preco']:,.2f} ({voo['cia']})")
-                rota_id = f"{rota['origem']}-{rota['destino']}_{data_ida}_{data_volta}"
-                if deve_notificar(conn, rota_id, voo["preco"]):
-                    achados_rota.append({"rota_id": rota_id, "ida": data_ida, "volta": data_volta,
-                                         "duracao": duracao, **voo})
+        novas = []
+        for v in baratas:
+            rota_id = f"{rota['origem']}-{rota['destino']}_{v['ida']}_{v['volta']}"
+            if deve_notificar(conn, rota_id, v["preco"]):
+                novas.append({**v, "rota_id": rota_id})
 
-        if achados_rota:
-            achados_rota.sort(key=lambda x: x["preco"])
-            top = achados_rota[:5]
+        if novas:
+            top = novas[:5]
             if enviar_telegram(montar_mensagem(rota, top)):
-                # Só grava no histórico depois do envio dar certo; se falhar,
-                # tenta de novo na próxima execução.
+                # Só grava depois do envio dar certo; se falhar, tenta na próxima execução.
                 for item in top:
                     registrar_alerta(conn, item["rota_id"], item["preco"])
                 total_alertas += 1
-                log(f"  -> Alerta enviado no Telegram para {rota['nome']}!")
+                log(f"  -> Alerta enviado no Telegram ({len(top)} datas).")
 
     conn.close()
-    minutos = (time.monotonic() - inicio) / 60
-    log(f"Varredura concluída em {minutos:.0f} min | consultas: {consultas} | "
-        f"abaixo do teto: {achados_total} | alertas enviados: {total_alertas}")
+    minutos = (time.monotonic() - inicio_exec) / 60
+    log(f"Varredura concluída em {minutos:.1f} min | abaixo do teto: {achados_total} "
+        f"| alertas enviados: {total_alertas}")
 
-    if bloqueado:
-        enviar_telegram("⚠️ <b>Flight Hunter</b>: varredura interrompida por falhas seguidas "
-                        "(o Google pode ter bloqueado o runner). Confira o log do GitHub Actions.")
-        return 1  # Deixa o job vermelho no Actions (e o GitHub te avisa por e-mail).
+    if abortado:
+        enviar_telegram("⚠️ <b>Flight Hunter</b>: varredura interrompida por erro na API "
+                        f"Travelpayouts ({html.escape(abortado)}). Confira o log do GitHub Actions.")
+        return 1  # Deixa o job vermelho no Actions.
     return 0
 
 
