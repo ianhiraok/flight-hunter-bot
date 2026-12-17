@@ -1,4 +1,7 @@
 fast-flights==3.1.0
+# Dependências usadas diretamente pelo bot (já vêm com o fast-flights)
+primp
+selectolax
 # fast-flights 3.1.0 usa typing_extensions mas não o declara como dependência
 typing-extensions>=4.5
 requests>=2.31.0,<3

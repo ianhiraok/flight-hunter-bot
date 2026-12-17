@@ -7,9 +7,11 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 
+import primp
 import requests
 from dotenv import load_dotenv
-from fast_flights import FlightQuery, FlightsNotFound, Passengers, create_query, get_flights
+from fast_flights import FlightQuery, Passengers, create_query
+from selectolax.lexbor import LexborHTMLParser
 
 load_dotenv()
 
@@ -144,33 +146,127 @@ def montar_query(rota: dict, data_ida: str, data_volta: str):
     )
 
 
+class PaginaInesperada(Exception):
+    """O Google respondeu, mas não com a página de resultados."""
+
+
+GOOGLE_FLIGHTS_URL = "https://www.google.com/travel/flights"
+DEBUG_DIR = "debug"
+MAX_PAGINAS_DEBUG = 3
+_paginas_salvas = 0
+_cliente = None
+
+
+def cliente_http() -> primp.Client:
+    """Uma única sessão para a varredura toda (reaproveita conexão e cookies)."""
+    global _cliente
+    if _cliente is None:
+        _cliente = primp.Client(
+            impersonate="chrome_145",
+            impersonate_os="macos",
+            referer=True,
+            cookie_store=True,
+            timeout=30,
+        )
+        # Cookie de consentimento: evita a tela "Antes de continuar no Google"
+        # que aparece no lugar dos resultados para alguns IPs.
+        _cliente.set_cookies("https://www.google.com", {
+            "SOCS": "CAESHAgBEhJnd3NfMjAyNDA1MTUtMF9SQzIaAmVuIAEaBgiA_LyuBg",
+            "CONSENT": "YES+",
+        })
+    return _cliente
+
+
+def salvar_pagina_debug(html_txt: str, motivo: str):
+    """Guarda as primeiras páginas inesperadas para conferir depois (artifact do Actions)."""
+    global _paginas_salvas
+    if _paginas_salvas >= MAX_PAGINAS_DEBUG:
+        return
+    _paginas_salvas += 1
+    os.makedirs(DEBUG_DIR, exist_ok=True)
+    caminho = os.path.join(DEBUG_DIR, f"pagina_{_paginas_salvas}_{motivo}.html")
+    with open(caminho, "w", encoding="utf-8") as f:
+        f.write(html_txt)
+
+
+def classificar_pagina(url_final: str, html_txt: str) -> str:
+    texto = html_txt[:20000].lower()
+    if "consent.google" in url_final or "consent.google" in texto or "before you continue" in texto:
+        return "consentimento"
+    if "/sorry/" in url_final or "unusual traffic" in texto or "captcha" in texto:
+        return "bloqueio"
+    return "desconhecida"
+
+
+def _pegar(obj, *indices):
+    """obj[i][j]... sem estourar IndexError/TypeError quando o formato muda."""
+    for i in indices:
+        try:
+            obj = obj[i]
+        except (IndexError, KeyError, TypeError):
+            return None
+    return obj
+
+
+def extrair_voos(html_txt: str, url_final: str) -> list:
+    """Lê os voos dos dados embutidos na página do Google Voos.
+
+    Mesma fonte que o parser do fast-flights usa (script ds:1), mas tolerante:
+    voos sem preço ou campos faltando são ignorados em vez de derrubar a busca.
+    Também lê os dois blocos de resultados (melhores voos e demais voos).
+    """
+    script = LexborHTMLParser(html_txt).css_first(r"script.ds\:1")
+    js = script.text() if script is not None else ""
+    if "data:" not in js:
+        motivo = classificar_pagina(url_final, html_txt)
+        salvar_pagina_debug(html_txt, motivo)
+        raise PaginaInesperada(f"página sem resultados ({motivo})")
+
+    dados = js.split("data:", 1)[1].rsplit(",", 1)[0]
+    if dados.rstrip().endswith("errorHasStatus: true"):
+        return []  # o Google não achou voos para essa busca
+    payload = json.loads(dados)
+
+    voos = []
+    for bloco in (2, 3):
+        itens = _pegar(payload, bloco, 0)
+        if not isinstance(itens, list):
+            continue
+        for item in itens:
+            preco = _pegar(item, 1, 0, 1)
+            trechos = _pegar(item, 0, 2)
+            cias = _pegar(item, 0, 1)
+            if not isinstance(preco, (int, float)) or preco <= 0 or not isinstance(trechos, list):
+                continue
+            voos.append({
+                "preco": float(preco),
+                "paradas": max(len(trechos) - 1, 0),
+                "cia": ", ".join(c for c in (cias or []) if isinstance(c, str)) or "?",
+            })
+    return voos
+
+
 def consultar_voo(rota: dict, data_ida: str, data_volta: str):
     """Retorna o voo mais barato (dict) ou None se não houver voo.
 
     Erros de rede ou de leitura da página sobem como exceção.
     """
     query = montar_query(rota, data_ida, data_volta)
-    try:
-        resultado = get_flights(query)  # fast-flights 3.x: retorna uma lista de Flights
-    except FlightsNotFound:
-        return None
+    params = {"tfs": query.to_str(), "hl": "en", "curr": "BRL"}
+    resp = cliente_http().get(GOOGLE_FLIGHTS_URL, params=params)
+    if resp.status_code != 200:
+        motivo = "bloqueio" if resp.status_code in (403, 429) else f"http{resp.status_code}"
+        salvar_pagina_debug(resp.text, motivo)
+        raise PaginaInesperada(f"HTTP {resp.status_code} ({motivo})")
 
     max_paradas = rota.get("max_paradas", 1)
-    candidatos = [
-        f for f in resultado
-        if isinstance(f.price, (int, float)) and f.price > 0
-        and len(f.flights) - 1 <= max_paradas
-    ]
+    candidatos = [v for v in extrair_voos(resp.text, str(resp.url))
+                  if v["paradas"] <= max_paradas]
     if not candidatos:
         return None
 
-    melhor = min(candidatos, key=lambda f: f.price)
-    return {
-        "preco": float(melhor.price),
-        "cia": ", ".join(melhor.airlines) or "?",
-        "paradas": max(len(melhor.flights) - 1, 0),
-        "link": query.url(),
-    }
+    melhor = min(candidatos, key=lambda v: v["preco"])
+    return {**melhor, "link": query.url()}
 
 
 def montar_mensagem(rota: dict, achados: list) -> str:
