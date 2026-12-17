@@ -10,196 +10,196 @@
       "nome": "🇧🇷 Florianópolis",
       "origem": "SAO",
       "destino": "FLN",
-      "preco_maximo_brl": 750,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 Natal",
       "origem": "SAO",
       "destino": "NAT",
-      "preco_maximo_brl": 980,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 João Pessoa",
       "origem": "SAO",
       "destino": "JPA",
-      "preco_maximo_brl": 980,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 Salvador",
       "origem": "SAO",
       "destino": "SSA",
-      "preco_maximo_brl": 890,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 Rio de Janeiro",
       "origem": "SAO",
       "destino": "RIO",
-      "preco_maximo_brl": 680,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 Maceió",
       "origem": "SAO",
       "destino": "MCZ",
-      "preco_maximo_brl": 950,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 Recife / Porto de Galinhas",
       "origem": "SAO",
       "destino": "REC",
-      "preco_maximo_brl": 950,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 Fortaleza / Jericoacoara",
       "origem": "SAO",
       "destino": "FOR",
-      "preco_maximo_brl": 990,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 Porto Seguro",
       "origem": "SAO",
       "destino": "BPS",
-      "preco_maximo_brl": 950,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇧🇷 Foz do Iguaçu",
       "origem": "SAO",
       "destino": "IGU",
-      "preco_maximo_brl": 650,
+      "preco_maximo_brl": 1200,
       "max_paradas": 1
     },
     {
       "nome": "🇦🇷 Argentina - Buenos Aires",
       "origem": "SAO",
       "destino": "EZE",
-      "preco_maximo_brl": 1350,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇦🇷 Argentina - Bariloche",
       "origem": "SAO",
       "destino": "BRC",
-      "preco_maximo_brl": 1850,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇨🇱 Chile - Santiago",
       "origem": "SAO",
       "destino": "SCL",
-      "preco_maximo_brl": 1250,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇵🇪 Peru - Lima / Cusco",
       "origem": "SAO",
       "destino": "LIM",
-      "preco_maximo_brl": 1650,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇨🇴 Colômbia - Bogotá",
       "origem": "SAO",
       "destino": "BOG",
-      "preco_maximo_brl": 1850,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇨🇴 Colômbia - Cartagena",
       "origem": "SAO",
       "destino": "CTG",
-      "preco_maximo_brl": 2100,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇺🇸 EUA - Miami",
       "origem": "SAO",
       "destino": "MIA",
-      "preco_maximo_brl": 2600,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇺🇸 EUA - Orlando",
       "origem": "SAO",
       "destino": "MCO",
-      "preco_maximo_brl": 2750,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇺🇸 EUA - Nova York",
       "origem": "SAO",
       "destino": "JFK",
-      "preco_maximo_brl": 2900,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇺🇸 EUA - Los Angeles",
       "origem": "SAO",
       "destino": "LAX",
-      "preco_maximo_brl": 3100,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇨🇦 Canadá - Toronto",
       "origem": "SAO",
       "destino": "YYZ",
-      "preco_maximo_brl": 2950,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇨🇦 Canadá - Vancouver",
       "origem": "SAO",
       "destino": "YVR",
-      "preco_maximo_brl": 3300,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇵🇹 Portugal - Lisboa",
       "origem": "SAO",
       "destino": "LIS",
-      "preco_maximo_brl": 3300,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇵🇹 Portugal - Porto",
       "origem": "SAO",
       "destino": "OPO",
-      "preco_maximo_brl": 3400,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇪🇸 Espanha - Madrid",
       "origem": "SAO",
       "destino": "MAD",
-      "preco_maximo_brl": 3250,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇪🇸 Espanha - Barcelona",
       "origem": "SAO",
       "destino": "BCN",
-      "preco_maximo_brl": 3350,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇫🇷 França - Paris",
       "origem": "SAO",
       "destino": "CDG",
-      "preco_maximo_brl": 3450,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇬🇧 Inglaterra - Londres",
       "origem": "SAO",
       "destino": "LHR",
-      "preco_maximo_brl": 3600,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
@@ -213,70 +213,70 @@
       "nome": "🇩🇪 Alemanha - Berlim",
       "origem": "SAO",
       "destino": "BER",
-      "preco_maximo_brl": 3550,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇩🇪 Alemanha - Munique (Baviera)",
       "origem": "SAO",
       "destino": "MUC",
-      "preco_maximo_brl": 3550,
+      "preco_maximo_brl": 3500,
       "max_paradas": 1
     },
     {
       "nome": "🇨🇿 Rep. Tcheca - Praga",
       "origem": "SAO",
       "destino": "PRG",
-      "preco_maximo_brl": 3650,
+      "preco_maximo_brl": 3500,
       "max_paradas": 2
     },
     {
       "nome": "🇭🇺 Hungria - Budapeste",
       "origem": "SAO",
       "destino": "BUD",
-      "preco_maximo_brl": 3650,
+      "preco_maximo_brl": 3500,
       "max_paradas": 2
     },
     {
       "nome": "🇵🇱 Polônia - Cracóvia",
       "origem": "SAO",
       "destino": "KRK",
-      "preco_maximo_brl": 3750,
+      "preco_maximo_brl": 3500,
       "max_paradas": 2
     },
     {
       "nome": "🇵🇱 Polônia - Varsóvia",
       "origem": "SAO",
       "destino": "WAW",
-      "preco_maximo_brl": 3700,
+      "preco_maximo_brl": 3500,
       "max_paradas": 2
     },
     {
       "nome": "🇯🇵 Japão - Tóquio (Narita)",
       "origem": "SAO",
       "destino": "NRT",
-      "preco_maximo_brl": 4800,
+      "preco_maximo_brl": 3500,
       "max_paradas": 2
     },
     {
       "nome": "🇯🇵 Japão - Osaka / Kyoto",
       "origem": "SAO",
       "destino": "KIX",
-      "preco_maximo_brl": 4950,
+      "preco_maximo_brl": 3500,
       "max_paradas": 2
     },
     {
       "nome": "🇨🇳 China - Pequim",
       "origem": "SAO",
       "destino": "PEK",
-      "preco_maximo_brl": 4500,
+      "preco_maximo_brl": 3500,
       "max_paradas": 2
     },
     {
       "nome": "🇨🇳 China - Xangai",
       "origem": "SAO",
       "destino": "PVG",
-      "preco_maximo_brl": 4500,
+      "preco_maximo_brl": 3500,
       "max_paradas": 2
     }
   ]
