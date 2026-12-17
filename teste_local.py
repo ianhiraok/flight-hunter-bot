@@ -1,9 +1,9 @@
-"""Teste rápido da API Travelpayouts (poucas chamadas, não envia Telegram).
+"""Teste rápido das estratégias com dados reais (só o 1º mês, sem Telegram e sem gravar histórico).
 
-Uso (na pasta do projeto, com TRAVELPAYOUTS_TOKEN no arquivo .env):
-    python teste_local.py
+Uso (na pasta do projeto, com TRAVELPAYOUTS_TOKEN no .env):  python3 teste_local.py
 """
 import json
+from collections import defaultdict
 
 import bot
 
@@ -11,29 +11,42 @@ with open("config.json", encoding="utf-8") as f:
     config = json.load(f)
 
 inicio, limite, meses = bot.janela_de_busca(config)
-dur_min, dur_max = bot.faixa_de_duracao(config)
-print(f"Janela de ida: {inicio} a {limite} | meses: {meses} | duração: {dur_min}-{dur_max} dias\n")
+perfis = bot.perfis_do_config(config)
+estrategias = config.get("estrategias", {})
+rotas = config["rotas"]
+b = bot.Buscador(meses[:1], config.get("mercado", "br"), pausa=0.5)
+b.mostrar_progresso = True
+print(f"Mês testado: {meses[0]} | ida entre {inicio} e {limite}")
+print("São umas 100 consultas (1 a 2 minutos). Cada linha abaixo é uma consulta à API.\n")
 
-testes = [
-    {"nome": "CGR -> GRU", "origem": "CGR", "destino": "GRU", "max_paradas": 1},
-    {"nome": "GRU -> LIS", "origem": "GRU", "destino": "LIS", "max_paradas": 1},
-]
+NOMES = {"hub": "escala em outra cidade", "posicionamento": "saindo de outra cidade",
+         "open_jaw": "chegar por uma e voltar por outra"}
 
-# Compara o mercado "br" com o padrão da API (sem mercado), só no primeiro mês.
-for mercado in ("br", ""):
-    rotulo = mercado or "padrão da API"
-    print(f"=== Mercado: {rotulo} ===")
-    for rota in testes:
-        try:
-            viagens = bot.buscar_rota(rota, meses[:1], inicio, limite,
-                                      dur_min, dur_max, mercado, pausa=1.0)
-        except bot.ErroAPI as e:
-            print(f"  {rota['nome']}: FALHOU -> {e}")
-            continue
-        if not viagens:
-            print(f"  {rota['nome']}: nenhuma viagem encontrada no mês {meses[0]}")
-            continue
-        v = viagens[0]
-        print(f"  {rota['nome']}: {len(viagens)} viagens | mais barata R$ {v['preco']:,.2f} "
-              f"({v['ida']} a {v['volta']}, {v['cia']}, {v['paradas']} par.)")
+for destino in ("AMS", "TYO"):
+    rota = next((r for r in rotas if r["destino"] == destino), None)
+    if rota is None:
+        continue
+    try:
+        diretas = b.ida_e_volta(rota["origem"], destino, rota.get("max_paradas", 1))
+        perfis_rota = bot.perfis_da_rota(perfis, rota)
+        dias_max = max(p["dias_max"] for p in perfis_rota)
+        comb = bot.gerar_combinacoes(b, rota, rotas, estrategias, dias_max)
+    except bot.ErroAPI as e:
+        print("FALHOU ->", e)
+        break
+
+    print(f"\n== {rota['nome']} ({rota['origem']}⇄{destino}) ==")
+    print(f"  bilhete único: {len(diretas)}"
+          + (f" | mais barato R$ {diretas[0]['preco']:,.0f}" if diretas else ""))
+    grupos = defaultdict(list)
+    for c in comb:
+        grupos[(c["tipo"], c["via"])].append(c)
+    if not grupos:
+        print("  nenhuma combinação formada neste mês")
+    for (tipo, via), itens in sorted(grupos.items()):
+        melhor = min(itens, key=lambda v: v["preco"])
+        print(f"  {NOMES[tipo]} via {via}: {len(itens)} | melhor R$ {melhor['preco']:,.0f} "
+              f"({melhor['ida']} a {melhor['volta']})")
     print()
+
+print(f"Chamadas feitas: {b.chamadas}")

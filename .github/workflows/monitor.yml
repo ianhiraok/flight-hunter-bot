@@ -18,7 +18,7 @@ permissions:
 jobs:
   buscar-voos:
     runs-on: ubuntu-latest
-    timeout-minutes: 40 # A varredura leva uns 10 min; o script para sozinho em 25.
+    timeout-minutes: 60 # A varredura leva uns 25-30 min; o script para sozinho em 45.
 
     steps:
       - name: Baixar código do repositório
@@ -34,7 +34,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Restaurar histórico SQLite (Cache)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: historico_voos.db
           key: flight-db-${{ github.run_id }}
@@ -47,12 +47,12 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
           PYTHONUNBUFFERED: "1"
-          MAX_RUNTIME_MIN: "25"
+          MAX_RUNTIME_MIN: "45"
         run: python bot.py
 
       - name: Salvar histórico SQLite atualizado
         if: always() && hashFiles('historico_voos.db') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: historico_voos.db
           key: flight-db-${{ github.run_id }}
